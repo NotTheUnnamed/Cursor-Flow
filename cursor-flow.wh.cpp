@@ -2,12 +2,12 @@
 // @id              cursor-flow
 // @name            Cursor Flow
 // @description     Adds motion blur to your cursor with adjustable trails and support for custom cursor images.
-// @version         1.0.1
+// @version         1.0.2
 // @author          The Unnamed
 // @github          https://github.com/NotTheUnnamed
 // @homepage        https://github.com/NotTheUnnamed/Cursor-Flow
 // @include         windhawk.exe
-// @compilerOptions -lgdi32 -ldwmapi -lole32 -loleaut32 -luuid -lwindowscodecs -lshell32 -ld3d11 -ldxgi -lruntimeobject
+// @compilerOptions -ladvapi32 -lgdi32 -ldwmapi -lole32 -loleaut32 -luuid -lwindowscodecs -lshell32 -ld3d11 -ldxgi -lruntimeobject
 // @license         The Unnamed Proprietary License 1.0
 // ==/WindhawkMod==
 
@@ -22,12 +22,15 @@ Pick **Motion blur**, **Gaussian blur**, **Box blur** or **Motion + Gaussian**
 in Settings. Adjust **Blur strength** to change how much of the path gets
 filled in or how soft the edges look.
 
-**Hide Windows cursor during fast movement** is off by default. Turn it on to
-hide the standard pointer during quick flicks above 2,500 pixels per second.
-It comes back when you slow down. This temporarily replaces the active Windows
-pointer and can't hide a cursor drawn by a separate app. Leave it off if you
-use another tool that swaps Windows pointers. If the mod is forcibly closed
-mid-flick, reapply your pointer scheme in Mouse Properties → Pointers.
+**Hide Windows cursor during fast movement** is off by default. Turn it on
+to hide standard Windows pointers above 1,700 pixels per second. Use
+**Automatic** or **Live Windows cursor only**. The pointer comes back as
+you slow down or stop.
+
+This reloads your saved Windows pointer scheme. Leave it off if another app
+replaces those pointers. It can't hide a separately drawn cursor. If a crash
+leaves the pointer invisible, restart the mod or press **Win+R**, enter
+`main.cpl` and reapply your scheme under **Pointers**.
 
 ## Using a custom cursor?
 
@@ -86,31 +89,31 @@ file** and pick a matching transparent PNG or CUR file.
   $options:
   - none: No trail (safe default)
   - dot: Soft dot
-- blurType: motion
+- blurType: combined
   $name: Blur type
   $options:
+  - combined: Motion + Gaussian
   - motion: Motion blur
   - gaussian: Gaussian blur
   - box: Box blur
-  - combined: Motion + Gaussian
-- blurStrength: 100
+- blurStrength: 115
   $name: Blur strength (%)
-  $description: 0–100. Higher values fill more of the path for motion blur and soften the edges for Gaussian or box blur. At zero you get plain afterimages.
+  $description: 0–125. Motion blur fills the path up to 100. Go above 100 for softer edges with Motion + Gaussian, Gaussian or Box blur. Zero gives plain afterimages.
 - style: film
   $name: Trail style
   $options:
   - film: Smooth cinematic blur
   - ghost: Distinct afterimages
   - comet: Longer fading comet
-- durationMs: 50
+- durationMs: 42
   $name: Persistence (ms)
   $description: 20-300. Higher values retain older positions.
 - samples: 30
   $name: Maximum afterimages
   $description: 4-48. Higher density is smoother but costs more CPU.
-- opacity: 33
+- opacity: 55
   $name: Trail opacity (%)
-- falloff: 200
+- falloff: 170
   $name: Fade curve (%)
   $description: 50-350. Larger values fade older afterimages faster.
 - minSpeed: 180
@@ -119,10 +122,10 @@ file** and pick a matching transparent PNG or CUR file.
   $name: Full-strength speed (pixels/second)
 - hideWhenFast: false
   $name: Hide Windows cursor during fast movement
-  $description: For Automatic or Live Windows cursor only. Temporarily swaps a standard Windows pointer while the trail is visible. Leave off if another app swaps pointers.
-- hideSpeed: 2500
+  $description: For Automatic or Live Windows cursor only. Hides standard Windows pointers and reloads the saved scheme when you slow down. Leave off if another app replaces them.
+- hideSpeed: 1700
   $name: Hide above speed (pixels/second)
-  $description: 500–30000. Raise this if the pointer hides too often. It returns below 80% of this speed or as soon as movement stops.
+  $description: 500–30000. Raise this if the pointer hides too often. The pointer returns when you slow down to about half that speed or stop.
 - scale: 100
   $name: Trail cursor scale (%)
 - headGap: 5
@@ -177,6 +180,7 @@ file** and pick a matching transparent PNG or CUR file.
 #include <shellapi.h>
 #include <dwmapi.h>
 #include <wincodec.h>
+#include <chrono>
 #include <mutex>
 #include <thread>
 #include <condition_variable>
@@ -349,11 +353,11 @@ struct Bounds {
 
 struct Settings {
     std::wstring mode, process, file, fallback, style, exclude;
-    std::wstring blur = L"motion";
-    int strength = 100, hideSpeed = 2500;
+    std::wstring blur = L"combined";
+    int strength = 115, hideSpeed = 1700;
     bool hideWhenFast = false;
     int fps = 90, captureFps = 45, budget = 350000;
-    int duration = 50, samples = 30, opacity = 33, falloff = 200;
+    int duration = 42, samples = 30, opacity = 55, falloff = 170;
     int minSpeed = 180, fullSpeed = 1800, scale = 100, gap = 5;
     int crop = 192, hx = 0, hy = 0, tintStrength = 0;
     unsigned tint = 0xffffff, key = 0;
@@ -427,9 +431,9 @@ Settings LoadSettings() {
     s.blur = StringSetting(L"blurType");
     if (s.blur != L"motion" && s.blur != L"gaussian" && s.blur != L"combined" &&
         s.blur != L"box") {
-        s.blur = L"motion";
+        s.blur = L"combined";
     }
-    s.strength = IntSetting(L"blurStrength", 0, 100);
+    s.strength = IntSetting(L"blurStrength", 0, 125);
     s.hideWhenFast = BoolSetting(L"hideWhenFast");
     s.hideSpeed = IntSetting(L"hideSpeed", 500, 30000);
     s.exclude = Lower(StringSetting(L"excludedProcesses"));
@@ -529,14 +533,14 @@ struct BitmapSurface {
     }
 };
 
-constexpr int kMaxRadius = 8;
+constexpr int kMaxRadius = 10;
 
 bool UsesMotion(const Settings& s) {
     return s.blur == L"motion" || s.blur == L"combined";
 }
 
 int BlurRadius(const Settings& s) {
-    return s.blur == L"motion" ? 0 : (s.strength * kMaxRadius + 99) / 100;
+    return s.blur == L"motion" ? 0 : (s.strength * 8 + 99) / 100;
 }
 
 Image FilterSprite(std::shared_ptr<Sprite> source, const Settings& s) {
@@ -1477,7 +1481,13 @@ class CursorCache {
         entries = {};
     }
 
-    Image Get(HCURSOR handle, HMONITOR monitor, double now, bool& ready) {
+    void SuspendReads() {
+        std::lock_guard guard(lock);
+        ++revision;
+        pending = {};
+    }
+
+    Image Get(HCURSOR handle, HMONITOR monitor, double now, bool& ready, bool cachedOnly) {
         std::unique_lock guard(lock);
         Image cached;
         ready = false;
@@ -1487,20 +1497,21 @@ class CursorCache {
             }
             entry.used = now;
             cached = entry.image;
-            if (now - entry.loaded < (cached ? 3.0 : .15)) {
+            if (cachedOnly || now - entry.loaded < (cached ? 3.0 : .15)) {
                 ready = true;
-                pending = {};
                 return cached;
             }
             break;
         }
+        if (cachedOnly) {
+            return {};
+        }
         if (!worker.joinable()) {
             worker = std::thread(&CursorCache::Run, this);
         }
-        if (working.handle == handle && working.monitor == monitor &&
-            working.revision == revision) {
-            pending = {};
-        } else if (pending.handle != handle || pending.monitor != monitor) {
+        bool loading = working.handle == handle && working.monitor == monitor &&
+                       working.revision == revision;
+        if (!loading && (pending.handle != handle || pending.monitor != monitor)) {
             pending = {handle, monitor, now, revision};
             signal.notify_one();
         }
@@ -1508,126 +1519,217 @@ class CursorCache {
     }
 };
 
-bool FastEnough(double speed, double instantaneous, int threshold, bool hidden) {
-    const double limit = hidden ? threshold * .8 : threshold;
-    return speed >= limit && instantaneous >= limit;
-}
+class FlickDetector {
+    struct Segment {
+        double seconds, pixels;
+    };
 
-class CursorVisibility {
-    HCURSOR saved = nullptr;
-    HCURSOR active = nullptr;
-    DWORD role = 0;
-    double retryAfter = 0;
-    static constexpr int markerX = 13, markerY = 19;
+    std::array<Segment, 32> recent{};
+    size_t next = 0, count = 0;
+    double lastMove = -1;
+    bool fast = false;
 
-    static DWORD SystemRole(HCURSOR cursor) {
-        for (auto id :
-             {IDC_ARROW, IDC_IBEAM, IDC_HAND, IDC_CROSS, IDC_SIZENS, IDC_SIZEWE, IDC_SIZENWSE,
-              IDC_SIZENESW, IDC_SIZEALL, IDC_UPARROW, IDC_NO, IDC_HELP}) {
-            if (LoadCursorW(nullptr, id) == cursor) {
-                return static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(id));
+  public:
+    bool Update(double now, double dt, double distance, int threshold) {
+        if (dt > .060) {
+            *this = {};
+            return false;
+        }
+        recent[next] = {dt, distance};
+        next = (next + 1) % recent.size();
+        count = std::min(count + 1, recent.size());
+        if (distance > 0) {
+            lastMove = now;
+        } else if (now - lastMove >= .020) {
+            fast = false;
+            count = 0;
+            return false;
+        }
+
+        double time = 0, path = 0;
+        for (size_t i = 0; i < count && time < .024; ++i) {
+            auto segment = recent[(next + recent.size() - 1 - i) % recent.size()];
+            double span = std::min(segment.seconds, .024 - time);
+            path += segment.pixels * span / segment.seconds;
+            time += span;
+        }
+        if (time >= .008) {
+            if (distance > 0 && path >= threshold * time) {
+                fast = true;
+            } else if (path < threshold * .55 * time) {
+                fast = false;
             }
         }
-        return 0;
+        return fast;
     }
+};
 
-    static HCURSOR BlankCursor() {
+class CursorVisibility {
+    using Clock = std::chrono::steady_clock;
+    using Ms = std::chrono::milliseconds;
+
+    std::mutex lock;
+    std::condition_variable signal;
+    std::thread worker;
+    Clock::time_point expires{}, retryAfter{};
+    bool requested = false, busy = false, stopping = false;
+    wchar_t recoveryKey[64]{};
+
+    bool ReplacePointers(bool& cancelled) {
+        if (!Wh_SetIntValue(recoveryKey, 1)) {
+            Wh_Log(L"Cursor Flow: can't save recovery state, leaving pointers visible");
+            return false;
+        }
+
+        {
+            std::lock_guard guard(lock);
+            cancelled = stopping || !requested || Clock::now() >= expires;
+        }
+        if (cancelled) {
+            Wh_SetIntValue(recoveryKey, 0);
+            return false;
+        }
+
+        // Leave the animated wait and app-starting cursors alone.
+        constexpr DWORD roles[] = {32512, 32513, 32515, 32516, 32642, 32643, 32644,
+                                   32645, 32646, 32648, 32649, 32651, 32671, 32672};
         std::array<BYTE, 128> mask{}, pixels{};
         mask.fill(0xff);
-        return CreateCursor(nullptr, markerX, markerY, 32, 32, mask.data(), pixels.data());
+        bool changed = false;
+        for (DWORD role : roles) {
+            HCURSOR blank = CreateCursor(nullptr, 0, 0, 32, 32, mask.data(), pixels.data());
+            if (blank) {
+                if (SetSystemCursor(blank, role)) {
+                    changed = true;
+                } else {
+                    DestroyCursor(blank);
+                }
+            }
+        }
+        if (!changed) {
+            Wh_SetIntValue(recoveryKey, 0);
+            Wh_Log(L"Cursor Flow: Windows refused cursor replacement");
+        }
+        return changed;
     }
 
-    bool StillBlank() const {
-        HCURSOR current = LoadCursorW(nullptr, MAKEINTRESOURCEW(role));
-        ICONINFO info{};
-        if (!current || !GetIconInfo(current, &info)) {
-            return true;
+    bool ReloadPointers() {
+        if (!SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, 0)) {
+            return false;
         }
-        const bool marker = info.xHotspot == markerX && info.yHotspot == markerY;
-        if (info.hbmMask) {
-            DeleteObject(info.hbmMask);
+        Wh_SetIntValue(recoveryKey, 0);
+        return true;
+    }
+
+    void Run() {
+        std::unique_lock guard(lock);
+        while (!stopping) {
+            signal.wait(guard, [&] { return stopping || requested || busy; });
+            if (stopping) {
+                break;
+            }
+            if (Clock::now() >= expires) {
+                requested = false;
+            }
+            if (!busy && requested) {
+                busy = true;
+                guard.unlock();
+                bool cancelled = false;
+                bool changed = ReplacePointers(cancelled);
+                guard.lock();
+                if (!changed) {
+                    busy = false;
+                    if (!cancelled) {
+                        requested = false;
+                        retryAfter = Clock::now() + Ms(2000);
+                    }
+                    continue;
+                }
+            }
+            while (requested && !stopping) {
+                auto deadline = expires;
+                signal.wait_until(guard, deadline);
+                if (Clock::now() >= expires) {
+                    requested = false;
+                }
+            }
+            if (busy) {
+                guard.unlock();
+                bool restored = ReloadPointers();
+                guard.lock();
+                busy = !restored;
+                if (busy) {
+                    requested = false;
+                    signal.wait_for(guard, Ms(150), [&] { return stopping; });
+                }
+            }
         }
-        if (info.hbmColor) {
-            DeleteObject(info.hbmColor);
+        guard.unlock();
+        if (busy && !ReloadPointers()) {
+            Wh_Log(L"Cursor Flow: cursor restore failed, will retry at next start");
         }
-        return marker;
     }
 
   public:
-    CursorVisibility() = default;
-    CursorVisibility(const CursorVisibility&) = delete;
-    CursorVisibility& operator=(const CursorVisibility&) = delete;
+    void Init() {
+        TOKEN_STATISTICS stats{};
+        DWORD size = 0;
+        if (!GetTokenInformation(GetCurrentProcessToken(), TokenStatistics, &stats,
+                                 sizeof(stats), &size)) {
+            Wh_Log(L"Cursor Flow: can't identify the session, hiding disabled");
+            return;
+        }
+        std::swprintf(recoveryKey, std::size(recoveryKey), L"cursorSwap_%08lx_%08lx",
+                      static_cast<DWORD>(stats.AuthenticationId.HighPart),
+                      stats.AuthenticationId.LowPart);
+        if (Wh_GetIntValue(recoveryKey, 0) && !ReloadPointers()) {
+            busy = true;
+            worker = std::thread(&CursorVisibility::Run, this);
+        }
+    }
 
     ~CursorVisibility() {
-        Restore();
-        if (saved) {
-            Restore();
-        }
-        if (saved) {
-            DestroyCursor(saved);
-        }
-    }
-
-    bool Hidden() const {
-        return saved != nullptr;
-    }
-
-    bool Owns(HCURSOR cursor) const {
-        return saved && active == cursor;
-    }
-
-    void Restore(bool checkOwner = true) {
-        if (!saved) {
-            return;
-        }
-        if (checkOwner && !StillBlank()) {
-            DestroyCursor(saved);
-        } else if (!SetSystemCursor(saved, role)) {
-            Wh_Log(L"Cursor Flow: pointer restore failed (%u), will retry", GetLastError());
-            return;
-        }
-        saved = nullptr;
-        role = 0;
-        active = nullptr;
-    }
-
-    void Update(HCURSOR cursor, double now) {
-        if (Owns(cursor)) {
-            return;
-        }
-        Restore();
-        if (!cursor || saved || now < retryAfter) {
-            return;
-        }
-        retryAfter = now + .10;
-        const DWORD id = SystemRole(cursor);
-        if (!id) {
-            return;
-        }
-        CURSORINFO current{};
-        current.cbSize = sizeof(current);
-        if (!GetCursorInfo(&current) || current.flags != CURSOR_SHOWING ||
-            current.hCursor != cursor) {
-            return;
-        }
-        HCURSOR backup = CopyCursor(cursor);
-        if (!backup || backup == cursor) {
-            return;
-        }
-        HCURSOR blank = BlankCursor();
-        if (!blank || !SetSystemCursor(blank, id)) {
-            if (blank) {
-                DestroyCursor(blank);
+        if (worker.joinable()) {
+            {
+                std::lock_guard guard(lock);
+                stopping = true;
+                requested = false;
             }
-            DestroyCursor(backup);
+            signal.notify_one();
+            worker.join();
+        }
+    }
+
+    bool Changing() {
+        std::lock_guard guard(lock);
+        return busy || requested;
+    }
+
+    void Hide() {
+        if (!recoveryKey[0]) {
             return;
         }
-        saved = backup;
-        active = cursor;
-        role = id;
-        if (!StillBlank()) {
-            Restore(false);
-            retryAfter = now + 5;
+        std::lock_guard guard(lock);
+        auto now = Clock::now();
+        if (now < retryAfter) {
+            return;
+        }
+        if (!worker.joinable()) {
+            worker = std::thread(&CursorVisibility::Run, this);
+        }
+        // Only a successfully displayed frame can keep the system pointer hidden.
+        expires = now + Ms(85);
+        if (!requested) {
+            requested = true;
+            signal.notify_one();
+        }
+    }
+
+    void Restore() {
+        std::lock_guard guard(lock);
+        if (requested) {
+            requested = false;
+            signal.notify_one();
         }
     }
 };
@@ -1642,9 +1744,8 @@ struct Renderer {
     OverlaySource overlay;
     CursorCache cache;
     CursorVisibility pointer;
+    FlickDetector flick;
     Image file, dot, lastImage;
-    HCURSOR nativeHandle = nullptr;
-    double shapeSince = -10;
     bool nativeReady = false;
     FILETIME fileTime{};
     bool raw = false, visible = false, first = true, paused = false, dirty = false,
@@ -1697,6 +1798,7 @@ struct Renderer {
     }
 
     bool Init() {
+        pointer.Init();
         QueryPerformanceFrequency(&freq);
         if (freq.QuadPart <= 0) {
             return false;
@@ -1762,6 +1864,7 @@ struct Renderer {
     void ResetMotion() {
         history.clear();
         speed = 0;
+        flick = {};
         lastMotion = lastStrong = -10;
         first = true;
         lastImage.reset();
@@ -1773,7 +1876,6 @@ struct Renderer {
         ResetMotion();
         overlay.Reset();
         cache.Reset(s);
-        nativeHandle = nullptr;
         nativeReady = false;
         file = s.mode == L"native" ? Image{} : LoadFileImage(s);
         dot = s.fallback == L"dot" ? MakeDot(s) : Image{};
@@ -1821,21 +1923,16 @@ struct Renderer {
         if (!GetCursorInfo(&ci) || !(ci.flags & CURSOR_SHOWING) ||
             (ci.flags & CURSOR_SUPPRESSED) || !ci.hCursor) {
             pointer.Restore();
-            nativeHandle = nullptr;
             return {};
         }
-        if (pointer.Owns(ci.hCursor)) {
-            nativeReady = true;
-            return lastImage;
-        }
-        if (nativeHandle != ci.hCursor) {
-            pointer.Restore();
-            nativeHandle = ci.hCursor;
-            shapeSince = now;
-        }
         const HMONITOR monitor = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
-        auto image = cache.Get(nativeHandle, monitor, now, nativeReady);
-        if (!image && !nativeReady && previousSource == 1 && now - shapeSince < .035) {
+        bool cachedOnly = pointer.Changing();
+        auto image = cache.Get(ci.hCursor, monitor, now, nativeReady, cachedOnly);
+        if (cachedOnly && previousSource == 1 && lastImage) {
+            nativeReady = true;
+            return image ? image : lastImage;
+        }
+        if (!image && !nativeReady && previousSource == 1 && now - lastMotion < .1) {
             return lastImage;
         }
         return image;
@@ -1893,7 +1990,7 @@ struct Renderer {
 
     using Stamps = std::array<Stamp, kMaxStamps>;
 
-    int BuildTrail(double now, POINT p, Stamps& stamps) {
+    int BuildTrail(double now, POINT p, Stamps& stamps, bool includeHead) {
         if (!history.count || !s.opacity) {
             return 0;
         }
@@ -1912,7 +2009,7 @@ struct Renderer {
         double lastX = 0, lastY = 0;
         bool have = false;
 
-        const double shutter = UsesMotion(s) ? s.strength / 100.0 : 0.0;
+        const double shutter = UsesMotion(s) ? std::min(1., s.strength / 100.0) : 0.0;
         int count = s.style == L"ghost" ? std::max(4, s.samples / 3) : s.samples;
         const auto& newest = history.at(history.count - 1).image;
         if (newest) {
@@ -1927,17 +2024,18 @@ struct Renderer {
             if (!point.image || point.energy <= 0.001) {
                 continue;
             }
-            if (std::hypot(point.x - p.x, point.y - p.y) < std::max(1, s.gap)) {
+            const bool head = includeHead && i == count - 1;
+            if (!includeHead && std::hypot(point.x - p.x, point.y - p.y) < std::max(1, s.gap)) {
                 continue;
             }
             double spacing = have ? std::hypot(point.x - lastX, point.y - lastY)
                                   : std::hypot(dx, dy) / count;
-            if (have && spacing < .8) {
+            if (!head && have && spacing < .8) {
                 continue;
             }
             double age = clamp((now - t) / sec, 0., 1.),
                    a = std::pow(1 - age, fall) * s.opacity / 100. * point.energy;
-            if (s.style != L"ghost") {
+            if (!head && s.style != L"ghost") {
                 a *= clamp(spacing /
                                std::max(2., std::min(point.image->w, point.image->h) * .32),
                            .08, 1.);
@@ -1983,7 +2081,7 @@ struct Renderer {
         for (int y = 0; y < height; ++y) {
             const Pixel* row = surface.data + size_t(y) * surface.w;
             for (int x = 0; x < width; ++x) {
-                if (channel(row[x], 24) >= 24) {
+                if (channel(row[x], 24) >= 12) {
                     return true;
                 }
             }
@@ -1993,7 +2091,7 @@ struct Renderer {
 
     void Render(double now, POINT p, bool hideRequested) {
         Stamps stamps{};
-        const int n = BuildTrail(now, p, stamps);
+        const int n = BuildTrail(now, p, stamps, hideRequested || pointer.Changing());
         if (!n) {
             Hide();
             return;
@@ -2043,7 +2141,10 @@ struct Renderer {
             visible = IsWindowVisible(window) != FALSE;
         }
         if (hideRequested && visible && HasVisibleTrail(w, h)) {
-            pointer.Update(nativeHandle, now);
+            if (!pointer.Changing()) {
+                cache.SuspendReads();
+            }
+            pointer.Hide();
         } else {
             pointer.Restore();
         }
@@ -2058,7 +2159,6 @@ struct Renderer {
         }
         if (displayChanged) {
             displayChanged = false;
-            nativeHandle = nullptr;
             ResetMotion();
             cache.Reset(s);
             overlay.Reset();
@@ -2078,6 +2178,9 @@ struct Renderer {
             first = false;
             last = p;
             lastTime = now;
+            if (s.mode == L"native" || s.mode == L"auto") {
+                ReadNativeCursor(p, now);
+            }
             return false;
         }
         double dt = clamp(now - lastTime, .001, .05);
@@ -2093,21 +2196,22 @@ struct Renderer {
             return false;
         }
         const double instant = dist / dt;
-        if (pointer.Hidden() && (!moved || instant < s.hideSpeed * .8)) {
-            pointer.Restore();
-        }
+        const bool fast = s.hideWhenFast && (s.mode == L"native" || s.mode == L"auto") &&
+                          flick.Update(now, std::max(.001, now - lastTime), dist, s.hideSpeed);
         if (moved) {
             speed = (now - lastMotion > .1) ? instant : (.55 * instant + .45 * speed);
             double energy =
                 clamp((speed - s.minSpeed) / double(s.fullSpeed - s.minSpeed), 0., 1.);
             energy = energy > 0 ? (.13 + .87 * energy) : 0.;
-
+            Image im = (fast || energy > 0 || now - lastStrong < s.duration / 1000.)
+                           ? ResolveCursor(p, now)
+                           : Image{};
+            if (fast && previousSource == 1) {
+                energy = 1.;
+            }
             if (energy > 0) {
                 lastStrong = now;
             }
-            Image im = (energy > 0 || now - lastStrong < s.duration / 1000.)
-                           ? ResolveCursor(p, now)
-                           : Image{};
             if (energy > 0 && im) {
                 if (!history.count || now - lastMotion > s.duration / 1000.) {
                     history.clear();
@@ -2126,7 +2230,6 @@ struct Renderer {
         }
         if (!moved && now - lastMotion > .45) {
             lastImage.reset();
-            nativeHandle = nullptr;
         }
         last = p;
         lastTime = now;
@@ -2138,10 +2241,8 @@ struct Renderer {
             }
             return now - lastMotion < .075;
         }
-        const bool hideRequested = s.hideWhenFast && moved && lastImage && nativeReady &&
-                                   previousSource == 1 && now - shapeSince >= .015 &&
-                                   speed > s.minSpeed &&
-                                   FastEnough(speed, instant, s.hideSpeed, pointer.Hidden());
+        const bool hideRequested = fast && lastImage && nativeReady && previousSource == 1 &&
+                                   (moved || pointer.Changing());
         Render(now, p, hideRequested);
         return true;
     }

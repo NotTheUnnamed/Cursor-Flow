@@ -14,15 +14,13 @@ If it doesn’t show up yet, check back once it’s listed in Windhawk.
 
 ## Where do I change the settings?
 
-Go to **Home → Cursor Flow → Details → Settings**. Pick **Motion blur** for a smooth trail, **Gaussian blur** for soft edges or **Box blur** for a more even blur. Want a smooth trail with soft edges? Try **Motion + Gaussian**.
+Go to **Home → Cursor Flow → Details → Settings**. Pick **Motion + Gaussian** for a smooth trail with soft edges. The defaults in 1.0.2 are **115% blur strength** and **42 ms of persistence**. If you want a shorter trail, lower **Persistence**.
 
-Adjust **Blur strength** to change the effect. If your trail sticks around too long, lower **Persistence**.
+Want just the blur when you flick your mouse? Turn on **Hide Windows cursor during fast movement** and use **Automatic** or **Live Windows cursor only**. It kicks in at **1,700 pixels per second** by default. Raise **Hide above speed** if it happens too often.
 
-Want just the blur when you flick your mouse? Turn on **Hide Windows cursor during fast movement**. It kicks in at **2,500 pixels per second** and brings the pointer back when you slow down or stop. Raise **Hide above speed** if it happens too often.
+Hiding is off by default. It works with standard Windows pointers and reloads your saved pointer scheme when you slow down or stop. Leave it off if another app replaces those pointers. It can’t hide a separate Mouse X overlay.
 
-This is off by default and only works with standard Windows pointers in **Automatic** or **Live Windows cursor only**. It temporarily swaps the pointer for a blank one, so leave it off if another app swaps your pointers. It can’t hide a separate Mouse X overlay.
-
-If Windhawk closes mid-flick and the cursor stays hidden, press **Win+R**, enter `main.cpl` and reapply your scheme under **Pointers**.
+If the cursor stays hidden after a crash, restart the mod. You can also press **Win+R**, enter `main.cpl` and reapply your scheme under **Pointers**.
 
 Turn off any other cursor blur mods so you don’t get two trails. You can leave your cursor app running.
 
