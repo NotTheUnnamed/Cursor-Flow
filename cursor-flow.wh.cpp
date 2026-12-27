@@ -2,7 +2,7 @@
 // @id              cursor-flow
 // @name            Cursor Flow
 // @description     Adds motion blur to your cursor with adjustable trails and support for custom cursor images.
-// @version         1.0.0
+// @version         1.0.1
 // @author          The Unnamed
 // @github          https://github.com/NotTheUnnamed
 // @homepage        https://github.com/NotTheUnnamed/Cursor-Flow
@@ -15,12 +15,19 @@
 /*
 # Cursor Flow
 
-Move your mouse and the blur follows the path you took. Your actual cursor
-stays exactly where it is. If you use another cursor blur mod, turn it off
-first so you don't end up with two trails.
+Move your mouse and the blur follows the path you took. Turn off other cursor
+blur mods first so you don't end up with two trails.
 
-Open **Settings** to change the style, color, strength and length of the blur.
-For a lighter effect, try 60 FPS, 12 afterimages and 75 ms of persistence.
+Pick **Motion blur**, **Gaussian blur**, **Box blur** or **Motion + Gaussian**
+in Settings. Adjust **Blur strength** to change how much of the path gets
+filled in or how soft the edges look.
+
+**Hide Windows cursor during fast movement** is off by default. Turn it on to
+hide the standard pointer during quick flicks above 2,500 pixels per second.
+It comes back when you slow down. This temporarily replaces the active Windows
+pointer and can't hide a cursor drawn by a separate app. Leave it off if you
+use another tool that swaps Windows pointers. If the mod is forcibly closed
+mid-flick, reapply your pointer scheme in Mouse Properties → Pointers.
 
 ## Using a custom cursor?
 
@@ -32,7 +39,7 @@ Overlay capture is experimental. Windows may show a border around the captured
 window. If your app keeps its cursor hidden from capture, select **Custom image
 file** and pick a matching transparent PNG or CUR file.
 
-[Setup and source](https://github.com/NotTheUnnamed/Cursor-Flow) ·
+[Cursor Flow](https://windhawk.net/mods/cursor-flow) ·
 [Report a bug](https://github.com/NotTheUnnamed/Cursor-Flow/issues) ·
 [License](https://github.com/NotTheUnnamed/Cursor-Flow/blob/main/LICENSE.md)
 */
@@ -56,7 +63,7 @@ file** and pick a matching transparent PNG or CUR file.
 - allowCaptureBorder: false
   $name: Allow Windows capture border if required
   $description: If disabled, capture is attempted only when Windows accepts the borderless session setting. OS policy may still display a border.
-- captureFps: 30
+- captureFps: 45
   $name: Overlay sampling FPS
   $description: 10–60. The cursor image can update more slowly than the trail.
 - overlayCrop: 192
@@ -79,27 +86,43 @@ file** and pick a matching transparent PNG or CUR file.
   $options:
   - none: No trail (safe default)
   - dot: Soft dot
+- blurType: motion
+  $name: Blur type
+  $options:
+  - motion: Motion blur
+  - gaussian: Gaussian blur
+  - box: Box blur
+  - combined: Motion + Gaussian
+- blurStrength: 100
+  $name: Blur strength (%)
+  $description: 0–100. Higher values fill more of the path for motion blur and soften the edges for Gaussian or box blur. At zero you get plain afterimages.
 - style: film
   $name: Trail style
   $options:
   - film: Smooth cinematic blur
   - ghost: Distinct afterimages
   - comet: Longer fading comet
-- durationMs: 95
+- durationMs: 50
   $name: Persistence (ms)
   $description: 20-300. Higher values retain older positions.
-- samples: 24
+- samples: 30
   $name: Maximum afterimages
   $description: 4-48. Higher density is smoother but costs more CPU.
-- opacity: 42
+- opacity: 33
   $name: Trail opacity (%)
-- falloff: 165
+- falloff: 200
   $name: Fade curve (%)
   $description: 50-350. Larger values fade older afterimages faster.
 - minSpeed: 180
   $name: Minimum speed (pixels/second)
 - fullSpeed: 1800
   $name: Full-strength speed (pixels/second)
+- hideWhenFast: false
+  $name: Hide Windows cursor during fast movement
+  $description: For Automatic or Live Windows cursor only. Temporarily swaps a standard Windows pointer while the trail is visible. Leave off if another app swaps pointers.
+- hideSpeed: 2500
+  $name: Hide above speed (pixels/second)
+  $description: 500–30000. Raise this if the pointer hides too often. It returns below 80% of this speed or as soon as movement stops.
 - scale: 100
   $name: Trail cursor scale (%)
 - headGap: 5
@@ -155,6 +178,8 @@ file** and pick a matching transparent PNG or CUR file.
 #include <dwmapi.h>
 #include <wincodec.h>
 #include <mutex>
+#include <thread>
+#include <condition_variable>
 #include <cwchar>
 #include <cwctype>
 #include <wrl/client.h>
@@ -259,7 +284,7 @@ struct History {
         }
     }
 
-    Sample interpolate(double t) const {
+    Sample interpolate(double t, double shutter) const {
         if (!count) {
             return {};
         }
@@ -276,6 +301,10 @@ struct History {
             }
             const auto& previous = at(i - 1);
             double f = std::clamp((t - previous.t) / (b.t - previous.t), 0.0, 1.0);
+            if (shutter < 1.0) {
+                const double nearest = f < .5 ? 0.0 : 1.0;
+                f = nearest + (f - nearest) * shutter;
+            }
             return {t, previous.x + (b.x - previous.x) * f, previous.y + (b.y - previous.y) * f,
                     previous.energy + (b.energy - previous.energy) * f,
                     f < 0.5 ? previous.image : b.image};
@@ -320,8 +349,11 @@ struct Bounds {
 
 struct Settings {
     std::wstring mode, process, file, fallback, style, exclude;
-    int fps = 90, captureFps = 30, budget = 350000;
-    int duration = 95, samples = 24, opacity = 42, falloff = 165;
+    std::wstring blur = L"motion";
+    int strength = 100, hideSpeed = 2500;
+    bool hideWhenFast = false;
+    int fps = 90, captureFps = 45, budget = 350000;
+    int duration = 50, samples = 30, opacity = 33, falloff = 200;
     int minSpeed = 180, fullSpeed = 1800, scale = 100, gap = 5;
     int crop = 192, hx = 0, hy = 0, tintStrength = 0;
     unsigned tint = 0xffffff, key = 0;
@@ -392,6 +424,14 @@ Settings LoadSettings() {
     s.file = Trim(StringSetting(L"customImage"));
     s.fallback = StringSetting(L"fallback");
     s.style = StringSetting(L"style");
+    s.blur = StringSetting(L"blurType");
+    if (s.blur != L"motion" && s.blur != L"gaussian" && s.blur != L"combined" &&
+        s.blur != L"box") {
+        s.blur = L"motion";
+    }
+    s.strength = IntSetting(L"blurStrength", 0, 100);
+    s.hideWhenFast = BoolSetting(L"hideWhenFast");
+    s.hideSpeed = IntSetting(L"hideSpeed", 500, 30000);
     s.exclude = Lower(StringSetting(L"excludedProcesses"));
     s.fps = IntSetting(L"maxFps", 24, 240);
     s.captureFps = IntSetting(L"captureFps", 10, 60);
@@ -489,6 +529,75 @@ struct BitmapSurface {
     }
 };
 
+constexpr int kMaxRadius = 8;
+
+bool UsesMotion(const Settings& s) {
+    return s.blur == L"motion" || s.blur == L"combined";
+}
+
+int BlurRadius(const Settings& s) {
+    return s.blur == L"motion" ? 0 : (s.strength * kMaxRadius + 99) / 100;
+}
+
+Image FilterSprite(std::shared_ptr<Sprite> source, const Settings& s) {
+    const int radius = BlurRadius(s);
+    if (!radius) {
+        return source;
+    }
+
+    constexpr int unit = 16384;
+    std::array<int, kMaxRadius + 1> weights{};
+    const double sigma = .35 + s.strength * .026;
+    auto kernel = [&](int distance) {
+        return s.blur == L"box" ? 1.0 : std::exp(-.5 * distance * distance / (sigma * sigma));
+    };
+    double sum = 1;
+    for (int i = 1; i <= radius; ++i) {
+        sum += 2 * kernel(i);
+    }
+    weights[0] = unit;
+    for (int i = 1; i <= radius; ++i) {
+        weights[i] = int(std::lround(unit * kernel(i) / sum));
+        weights[0] -= 2 * weights[i];
+    }
+
+    auto result = std::make_shared<Sprite>();
+    result->w = source->w + 2 * radius;
+    result->h = source->h + 2 * radius;
+    result->hx = source->hx + radius;
+    result->hy = source->hy + radius;
+    result->px.resize(size_t(result->w) * result->h);
+    std::vector<Pixel> rows(size_t(result->w) * source->h);
+
+    // Two passes over premultiplied pixels, with transparent padding at each edge.
+    auto sample = [&](const Pixel* line, int stride, int length, int center) {
+        unsigned b = unit / 2, g = b, r = b, a = b;
+        for (int j = std::max(0, center - radius); j <= std::min(length - 1, center + radius);
+             ++j) {
+            unsigned weight = weights[std::abs(j - center)];
+            Pixel pixel = line[j * stride];
+            b += weight * channel(pixel, 0);
+            g += weight * channel(pixel, 8);
+            r += weight * channel(pixel, 16);
+            a += weight * channel(pixel, 24);
+        }
+        return pack(b / unit, g / unit, r / unit, a / unit);
+    };
+    for (int y = 0; y < source->h; ++y) {
+        const auto* row = source->px.data() + y * source->w;
+        for (int x = 0; x < result->w; ++x) {
+            rows[y * result->w + x] = sample(row, 1, source->w, x - radius);
+        }
+    }
+    for (int y = 0; y < result->h; ++y) {
+        for (int x = 0; x < result->w; ++x) {
+            result->px[y * result->w + x] =
+                sample(rows.data() + x, result->w, source->h, y - radius);
+        }
+    }
+    return result;
+}
+
 Image PrepareSprite(Sprite raw, const Settings& s) {
     if (raw.w <= 0 || raw.h <= 0 || raw.px.size() != size_t(raw.w) * raw.h) {
         return {};
@@ -508,7 +617,8 @@ Image PrepareSprite(Sprite raw, const Settings& s) {
         return {};
     }
     int cw = right - left, ch = bottom - top;
-    double scale = std::min(s.scale / 100.0, double(kMaxSprite) / std::max(cw, ch));
+    double scale =
+        std::min(s.scale / 100.0, double(kMaxSprite - 2 * BlurRadius(s)) / std::max(cw, ch));
     auto o = std::make_shared<Sprite>();
     o->w = std::max(1, int(std::lround(cw * scale)));
     o->h = std::max(1, int(std::lround(ch * scale)));
@@ -520,7 +630,7 @@ Image PrepareSprite(Sprite raw, const Settings& s) {
             std::copy_n(raw.px.data() + size_t(top + y) * raw.w + left, cw,
                         o->px.data() + size_t(y) * cw);
         }
-        return o;
+        return FilterSprite(std::move(o), s);
     }
 
     for (int y = 0; y < o->h; ++y) {
@@ -548,7 +658,7 @@ Image PrepareSprite(Sprite raw, const Settings& s) {
                 pack(std::min(b, a), std::min(g, a), std::min(r, a), a);
         }
     }
-    return o;
+    return FilterSprite(std::move(o), s);
 }
 
 Image ReadCursorImage(HCURSOR h, const Settings& s) {
@@ -1229,7 +1339,8 @@ struct OverlaySource {
             votes = 0;
             prior = {};
         }
-        if (now - lastSearch >= (capture.target ? .20 : .09)) {
+        const double probeInterval = capture.target ? .20 : (prior.hwnd ? .09 : .35);
+        if (now - lastSearch >= probeInterval) {
             lastSearch = now;
             Candidate c = FindCandidate(s, self, p);
             if (c.hwnd != prior.hwnd) {
@@ -1273,6 +1384,254 @@ struct OverlaySource {
     }
 };
 
+class CursorCache {
+    struct Entry {
+        HCURSOR handle = nullptr;
+        HMONITOR monitor = nullptr;
+        double loaded = -10, used = -10;
+        Image image;
+    };
+
+    struct Request {
+        HCURSOR handle = nullptr;
+        HMONITOR monitor = nullptr;
+        double time = 0;
+        unsigned revision = 0;
+    };
+
+    std::array<Entry, 12> entries{};
+    std::mutex lock;
+    std::condition_variable signal;
+    std::thread worker;
+    Request pending{}, working{};
+    Settings settings;
+    unsigned revision = 0;
+    bool stopping = false;
+
+    void Run() {
+        using DpiFn = HANDLE(WINAPI*)(HANDLE);
+        auto dpi = std::bit_cast<DpiFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext"));
+        if (dpi) {
+            dpi(reinterpret_cast<HANDLE>(-4));
+        }
+        std::unique_lock guard(lock);
+        for (;;) {
+            signal.wait(guard, [&] { return stopping || pending.handle; });
+            if (stopping) {
+                return;
+            }
+            working = std::exchange(pending, Request{});
+            Request job = working;
+            Settings cfg;
+            cfg.scale = settings.scale;
+            cfg.tint = settings.tint;
+            cfg.tintStrength = settings.tintStrength;
+            cfg.strength = settings.strength;
+            cfg.blur = settings.blur;
+            guard.unlock();
+
+            Image image;
+            try {
+                image = ReadCursorImage(job.handle, cfg);
+            } catch (...) {
+                Wh_Log(L"Cursor Flow: could not prepare the cursor image");
+            }
+
+            guard.lock();
+            working = {};
+            if (revision != job.revision) {
+                continue;
+            }
+            Entry* slot = &entries.front();
+            for (auto& entry : entries) {
+                if (entry.handle == job.handle && entry.monitor == job.monitor) {
+                    slot = &entry;
+                    break;
+                }
+                if (entry.used < slot->used) {
+                    slot = &entry;
+                }
+            }
+            *slot = {job.handle, job.monitor, job.time, job.time, std::move(image)};
+        }
+    }
+
+  public:
+    ~CursorCache() {
+        if (worker.joinable()) {
+            {
+                std::lock_guard guard(lock);
+                stopping = true;
+            }
+            signal.notify_one();
+            worker.join();
+        }
+    }
+
+    void Reset(const Settings& cfg) {
+        std::lock_guard guard(lock);
+        ++revision;
+        settings = cfg;
+        pending = {};
+        entries = {};
+    }
+
+    Image Get(HCURSOR handle, HMONITOR monitor, double now, bool& ready) {
+        std::unique_lock guard(lock);
+        Image cached;
+        ready = false;
+        for (auto& entry : entries) {
+            if (entry.handle != handle || entry.monitor != monitor) {
+                continue;
+            }
+            entry.used = now;
+            cached = entry.image;
+            if (now - entry.loaded < (cached ? 3.0 : .15)) {
+                ready = true;
+                pending = {};
+                return cached;
+            }
+            break;
+        }
+        if (!worker.joinable()) {
+            worker = std::thread(&CursorCache::Run, this);
+        }
+        if (working.handle == handle && working.monitor == monitor &&
+            working.revision == revision) {
+            pending = {};
+        } else if (pending.handle != handle || pending.monitor != monitor) {
+            pending = {handle, monitor, now, revision};
+            signal.notify_one();
+        }
+        return cached;
+    }
+};
+
+bool FastEnough(double speed, double instantaneous, int threshold, bool hidden) {
+    const double limit = hidden ? threshold * .8 : threshold;
+    return speed >= limit && instantaneous >= limit;
+}
+
+class CursorVisibility {
+    HCURSOR saved = nullptr;
+    HCURSOR active = nullptr;
+    DWORD role = 0;
+    double retryAfter = 0;
+    static constexpr int markerX = 13, markerY = 19;
+
+    static DWORD SystemRole(HCURSOR cursor) {
+        for (auto id :
+             {IDC_ARROW, IDC_IBEAM, IDC_HAND, IDC_CROSS, IDC_SIZENS, IDC_SIZEWE, IDC_SIZENWSE,
+              IDC_SIZENESW, IDC_SIZEALL, IDC_UPARROW, IDC_NO, IDC_HELP}) {
+            if (LoadCursorW(nullptr, id) == cursor) {
+                return static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(id));
+            }
+        }
+        return 0;
+    }
+
+    static HCURSOR BlankCursor() {
+        std::array<BYTE, 128> mask{}, pixels{};
+        mask.fill(0xff);
+        return CreateCursor(nullptr, markerX, markerY, 32, 32, mask.data(), pixels.data());
+    }
+
+    bool StillBlank() const {
+        HCURSOR current = LoadCursorW(nullptr, MAKEINTRESOURCEW(role));
+        ICONINFO info{};
+        if (!current || !GetIconInfo(current, &info)) {
+            return true;
+        }
+        const bool marker = info.xHotspot == markerX && info.yHotspot == markerY;
+        if (info.hbmMask) {
+            DeleteObject(info.hbmMask);
+        }
+        if (info.hbmColor) {
+            DeleteObject(info.hbmColor);
+        }
+        return marker;
+    }
+
+  public:
+    CursorVisibility() = default;
+    CursorVisibility(const CursorVisibility&) = delete;
+    CursorVisibility& operator=(const CursorVisibility&) = delete;
+
+    ~CursorVisibility() {
+        Restore();
+        if (saved) {
+            Restore();
+        }
+        if (saved) {
+            DestroyCursor(saved);
+        }
+    }
+
+    bool Hidden() const {
+        return saved != nullptr;
+    }
+
+    bool Owns(HCURSOR cursor) const {
+        return saved && active == cursor;
+    }
+
+    void Restore(bool checkOwner = true) {
+        if (!saved) {
+            return;
+        }
+        if (checkOwner && !StillBlank()) {
+            DestroyCursor(saved);
+        } else if (!SetSystemCursor(saved, role)) {
+            Wh_Log(L"Cursor Flow: pointer restore failed (%u), will retry", GetLastError());
+            return;
+        }
+        saved = nullptr;
+        role = 0;
+        active = nullptr;
+    }
+
+    void Update(HCURSOR cursor, double now) {
+        if (Owns(cursor)) {
+            return;
+        }
+        Restore();
+        if (!cursor || saved || now < retryAfter) {
+            return;
+        }
+        retryAfter = now + .10;
+        const DWORD id = SystemRole(cursor);
+        if (!id) {
+            return;
+        }
+        CURSORINFO current{};
+        current.cbSize = sizeof(current);
+        if (!GetCursorInfo(&current) || current.flags != CURSOR_SHOWING ||
+            current.hCursor != cursor) {
+            return;
+        }
+        HCURSOR backup = CopyCursor(cursor);
+        if (!backup || backup == cursor) {
+            return;
+        }
+        HCURSOR blank = BlankCursor();
+        if (!blank || !SetSystemCursor(blank, id)) {
+            if (blank) {
+                DestroyCursor(blank);
+            }
+            DestroyCursor(backup);
+            return;
+        }
+        saved = backup;
+        active = cursor;
+        role = id;
+        if (!StillBlank()) {
+            Restore(false);
+            retryAfter = now + 5;
+        }
+    }
+};
+
 struct Renderer {
     HWND window = nullptr;
     HINSTANCE module = nullptr;
@@ -1281,15 +1640,18 @@ struct Renderer {
     Settings s;
     History history;
     OverlaySource overlay;
-    Image native, file, dot, lastImage;
+    CursorCache cache;
+    CursorVisibility pointer;
+    Image file, dot, lastImage;
     HCURSOR nativeHandle = nullptr;
-    HMONITOR nativeMonitor = nullptr;
+    double shapeSince = -10;
+    bool nativeReady = false;
     FILETIME fileTime{};
     bool raw = false, visible = false, first = true, paused = false, dirty = false,
          displayChanged = false;
     POINT last{};
     double lastTime = 0, lastMotion = -10, lastStrong = -10, lastPauseCheck = -10,
-           lastNative = -10, lastFileCheck = -10, speed = 0;
+           lastFileCheck = -10, speed = 0;
     int previousSource = -1;
     LARGE_INTEGER freq{};
 
@@ -1375,6 +1737,7 @@ struct Renderer {
     }
 
     ~Renderer() {
+        pointer.Restore();
         overlay.Reset();
         if (raw) {
             RAWINPUTDEVICE rid{0x01, 0x02, RIDEV_REMOVE, nullptr};
@@ -1389,6 +1752,7 @@ struct Renderer {
     }
 
     void Hide() {
+        pointer.Restore();
         if (visible && window) {
             ShowWindow(window, SW_HIDE);
             visible = false;
@@ -1408,10 +1772,9 @@ struct Renderer {
         s = cfg;
         ResetMotion();
         overlay.Reset();
-        native.reset();
+        cache.Reset(s);
         nativeHandle = nullptr;
-        nativeMonitor = nullptr;
-        lastNative = -10;
+        nativeReady = false;
         file = s.mode == L"native" ? Image{} : LoadFileImage(s);
         dot = s.fallback == L"dot" ? MakeDot(s) : Image{};
         fileTime = {};
@@ -1454,18 +1817,28 @@ struct Renderer {
     Image ReadNativeCursor(POINT p, double now) {
         CURSORINFO ci{};
         ci.cbSize = sizeof(ci);
-        if (!GetCursorInfo(&ci) || !(ci.flags & CURSOR_SHOWING) || (ci.flags & 0x2) ||
-            !ci.hCursor) {
+        nativeReady = false;
+        if (!GetCursorInfo(&ci) || !(ci.flags & CURSOR_SHOWING) ||
+            (ci.flags & CURSOR_SUPPRESSED) || !ci.hCursor) {
+            pointer.Restore();
+            nativeHandle = nullptr;
             return {};
         }
-        HMONITOR m = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
-        if (ci.hCursor != nativeHandle || m != nativeMonitor || now - lastNative >= .25) {
-            nativeHandle = ci.hCursor;
-            nativeMonitor = m;
-            lastNative = now;
-            native = ReadCursorImage(ci.hCursor, s);
+        if (pointer.Owns(ci.hCursor)) {
+            nativeReady = true;
+            return lastImage;
         }
-        return native;
+        if (nativeHandle != ci.hCursor) {
+            pointer.Restore();
+            nativeHandle = ci.hCursor;
+            shapeSince = now;
+        }
+        const HMONITOR monitor = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
+        auto image = cache.Get(nativeHandle, monitor, now, nativeReady);
+        if (!image && !nativeReady && previousSource == 1 && now - shapeSince < .035) {
+            return lastImage;
+        }
+        return image;
     }
 
     Image ResolveCursor(POINT p, double now) {
@@ -1493,6 +1866,7 @@ struct Renderer {
             src = 4;
         }
         if (src != previousSource) {
+            pointer.Restore();
             history.clear();
             lastImage.reset();
             if (s.debug) {
@@ -1538,6 +1912,7 @@ struct Renderer {
         double lastX = 0, lastY = 0;
         bool have = false;
 
+        const double shutter = UsesMotion(s) ? s.strength / 100.0 : 0.0;
         int count = s.style == L"ghost" ? std::max(4, s.samples / 3) : s.samples;
         const auto& newest = history.at(history.count - 1).image;
         if (newest) {
@@ -1548,7 +1923,7 @@ struct Renderer {
                dy = history.at(history.count - 1).y - history.at(0).y;
         for (int i = 0; i < count; ++i) {
             double t = start + (end - start) * double(i) / std::max(1, count - 1);
-            auto point = history.interpolate(t);
+            auto point = history.interpolate(t, shutter);
             if (!point.image || point.energy <= 0.001) {
                 continue;
             }
@@ -1604,7 +1979,19 @@ struct Renderer {
         }
     }
 
-    void Render(double now, POINT p) {
+    bool HasVisibleTrail(int width, int height) const {
+        for (int y = 0; y < height; ++y) {
+            const Pixel* row = surface.data + size_t(y) * surface.w;
+            for (int x = 0; x < width; ++x) {
+                if (channel(row[x], 24) >= 24) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    void Render(double now, POINT p, bool hideRequested) {
         Stamps stamps{};
         const int n = BuildTrail(now, p, stamps);
         if (!n) {
@@ -1655,6 +2042,11 @@ struct Renderer {
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             visible = IsWindowVisible(window) != FALSE;
         }
+        if (hideRequested && visible && HasVisibleTrail(w, h)) {
+            pointer.Update(nativeHandle, now);
+        } else {
+            pointer.Restore();
+        }
     }
 
     bool Tick(double now) {
@@ -1667,11 +2059,12 @@ struct Renderer {
         if (displayChanged) {
             displayChanged = false;
             nativeHandle = nullptr;
-            native.reset();
             ResetMotion();
+            cache.Reset(s);
             overlay.Reset();
         }
         if (!s.opacity || ShouldPause(p, now)) {
+            pointer.Restore();
             surface.reset();
             if (!first || visible) {
                 ResetMotion();
@@ -1699,8 +2092,11 @@ struct Renderer {
             lastTime = now;
             return false;
         }
+        const double instant = dist / dt;
+        if (pointer.Hidden() && (!moved || instant < s.hideSpeed * .8)) {
+            pointer.Restore();
+        }
         if (moved) {
-            double instant = dist / dt;
             speed = (now - lastMotion > .1) ? instant : (.55 * instant + .45 * speed);
             double energy =
                 clamp((speed - s.minSpeed) / double(s.fullSpeed - s.minSpeed), 0., 1.);
@@ -1730,7 +2126,6 @@ struct Renderer {
         }
         if (!moved && now - lastMotion > .45) {
             lastImage.reset();
-            native.reset();
             nativeHandle = nullptr;
         }
         last = p;
@@ -1743,7 +2138,11 @@ struct Renderer {
             }
             return now - lastMotion < .075;
         }
-        Render(now, p);
+        const bool hideRequested = s.hideWhenFast && moved && lastImage && nativeReady &&
+                                   previousSource == 1 && now - shapeSince >= .015 &&
+                                   speed > s.minSpeed &&
+                                   FastEnough(speed, instant, s.hideSpeed, pointer.Hidden());
+        Render(now, p, hideRequested);
         return true;
     }
 };

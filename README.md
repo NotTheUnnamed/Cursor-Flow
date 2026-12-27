@@ -2,25 +2,27 @@
 
 I made Cursor Flow because I wanted motion blur on my cursor, and seeing the default Windows arrow trail behind a completely different cursor was getting a bit annoying.
 
-It’s a [Windhawk](https://windhawk.net/) mod for Windows. Move your mouse and you’ll see fading copies of your cursor along the path you took. Stop moving and the blur fades away. Your actual cursor stays untouched.
+It’s a [Windhawk](https://windhawk.net/) mod for Windows. Move your mouse and you’ll see fading copies of your cursor along the path you took. Stop moving and the blur fades away.
 
-## Install through Windhawk (recommended)
+## How do I install it?
 
 1. [Download Windhawk](https://windhawk.net/) if you haven’t already.
 2. Open **Explore** in Windhawk and search for **Cursor Flow**.
-3. If you see **Cursor Flow** by **The Unnamed**, click **Details → Install**.
+3. Look for [Cursor Flow](https://windhawk.net/mods/cursor-flow) by **The Unnamed** and click **Details → Install**.
 
-Can’t find it in Explore yet? You can install it from GitHub instead. You only need to use one method.
-
-### Install from GitHub
-
-1. Open [cursor-flow.wh.cpp](cursor-flow.wh.cpp) and click **Copy raw file** in the top right.
-2. In Windhawk, click **Create a new mod**. Press **Ctrl+A** in the editor, then **Ctrl+V** to replace the template.
-3. Press **Ctrl+B** to compile the mod, then enable **Cursor Flow**.
+If it doesn’t show up yet, check back once it’s listed in Windhawk.
 
 ## Where do I change the settings?
 
-Go to **Home → Cursor Flow → Details → Settings**. I’d start with **Smooth cinematic blur**. If the trail sticks around too long, lower **Persistence**.
+Go to **Home → Cursor Flow → Details → Settings**. Pick **Motion blur** for a smooth trail, **Gaussian blur** for soft edges or **Box blur** for a more even blur. Want a smooth trail with soft edges? Try **Motion + Gaussian**.
+
+Adjust **Blur strength** to change the effect. If your trail sticks around too long, lower **Persistence**.
+
+Want just the blur when you flick your mouse? Turn on **Hide Windows cursor during fast movement**. It kicks in at **2,500 pixels per second** and brings the pointer back when you slow down or stop. Raise **Hide above speed** if it happens too often.
+
+This is off by default and only works with standard Windows pointers in **Automatic** or **Live Windows cursor only**. It temporarily swaps the pointer for a blank one, so leave it off if another app swaps your pointers. It can’t hide a separate Mouse X overlay.
+
+If Windhawk closes mid-flick and the cursor stays hidden, press **Win+R**, enter `main.cpl` and reapply your scheme under **Pointers**.
 
 Turn off any other cursor blur mods so you don’t get two trails. You can leave your cursor app running.
 
