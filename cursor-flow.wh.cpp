@@ -2,7 +2,7 @@
 // @id              cursor-flow
 // @name            Cursor Flow
 // @description     Adds motion blur to your cursor with adjustable trails and support for custom cursor images.
-// @version         1.0.1
+// @version         1.0.0
 // @author          The Unnamed
 // @github          https://github.com/NotTheUnnamed
 // @homepage        https://github.com/NotTheUnnamed/Cursor-Flow
