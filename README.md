@@ -14,11 +14,11 @@ If it doesn’t show up yet, check back once it’s listed in Windhawk.
 
 ## Where do I change the settings?
 
-Go to **Home → Cursor Flow → Details → Settings**. Pick **Motion + Gaussian** for a smooth trail with soft edges. The defaults in 1.0.2 are **115% blur strength** and **42 ms of persistence**. If you want a shorter trail, lower **Persistence**.
+Go to **Home → Cursor Flow → Details → Settings**. Pick **Motion + Gaussian** for a smooth trail with soft edges. The defaults in 1.0.3 are **115% blur strength** and **42 ms of persistence**. If you want a shorter trail, lower **Persistence**.
 
-Want just the blur when you flick your mouse? Turn on **Hide Windows cursor during fast movement** and use **Automatic** or **Live Windows cursor only**. It kicks in at **1,700 pixels per second** by default. Raise **Hide above speed** if it happens too often.
+**Hide Windows cursor during fast movement** is on by default in 1.0.3. With **Automatic** or **Live Windows cursor only**, your Windows pointer hides above **2,500 pixels per second** while the trail is visible. Raise **Hide above speed** if it happens too often.
 
-Hiding is off by default. It works with standard Windows pointers and reloads your saved pointer scheme when you slow down or stop. Leave it off if another app replaces those pointers. It can’t hide a separate Mouse X overlay.
+When you slow down or stop, Cursor Flow reloads your saved Windows pointer scheme. Turn hiding off if another app replaces your Windows pointers. It can’t hide a separate Mouse X overlay.
 
 If the cursor stays hidden after a crash, restart the mod. You can also press **Win+R**, enter `main.cpl` and reapply your scheme under **Pointers**.
 
@@ -26,9 +26,9 @@ Turn off any other cursor blur mods so you don’t get two trails. You can leave
 
 ## Using Mouse X or another cursor app?
 
-Try **Automatic** first. If you still see the wrong cursor, choose **External overlay only** and enter the app’s exact `.exe` name from **Task Manager → Details**. This lets Cursor Flow try to read the cursor from the app’s own window. Windows may show a capture border.
+In **Automatic**, enter the app’s exact `.exe` name from **Task Manager → Details**. Cursor Flow will try that app first and fall back to the Windows pointer. Leave the name blank to skip overlay capture, or pick **External overlay only** to skip the Windows pointer.
 
-That part is experimental. Some apps draw their cursor directly into a game or hide it from capture. If yours does, choose **Custom image file** and use a transparent PNG or a `.cur` file that matches your cursor.
+Overlay capture is experimental. If Windows requires a border, turn on **Allow Windows capture border if required** to let it start. If your app draws directly into a game or blocks capture, choose **Custom image file** and use a matching transparent PNG or CUR file.
 
 [Report a bug](https://github.com/NotTheUnnamed/Cursor-Flow/issues)
 
