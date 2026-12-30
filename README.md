@@ -41,6 +41,8 @@ Open **Home → Cursor Flow → Details → Settings**. Start with **Motion blur
 
 To verify capture, choose **External overlay only**, keep the executable name filled in, clear the custom image path and select **No trail** as the fallback. Move the mouse. In Windhawk’s debug log, `Source 2` means Cursor Flow received an image from the external window. The blur can keep following the mouse between image updates.
 
+Some skins change the Windows pointer without creating a separate window. If you see no blur in the overlay test, try **Live Windows cursor only**. If the shape matches, use that mode or leave the executable name blank in **Automatic** to avoid scanning for an overlay.
+
 Overlay capture is experimental. On Windows 11, leave **Allow Windows capture border if required** off to skip capture when Windows requires a border. On Windows 10, allow the border to try capture. Large overlays need an explicit executable name and use more GPU memory.
 
 ### Custom file
@@ -54,16 +56,6 @@ If an app blocks capture or draws directly into a game, choose **Custom image fi
 Leave hiding off with **Mouse Cursor Themes**, **Cursor Theme Sync**, **Language Cursor** or another app that replaces Windows pointers. Restoring your saved Windows scheme can undo changes made by those tools. If that happens, turn hiding off and reapply your theme.
 
 If a crash leaves the pointer invisible, restart the mod or press **Win+R**, enter `main.cpl` and reapply your scheme under **Pointers**.
-
-## Test the renderer
-
-The mod is a single [Windhawk source file](cursor-flow.wh.cpp). The [tests](tests) build with Windhawk’s compiler and editor stubs. They exercise the blur with synthetic paths and test the Windows image cache, PNG decoding and presentation in a hidden window. They leave your system cursors and active mods alone.
-
-Run the tests from the repository root in PowerShell, substituting your installation path if needed.
-
-```powershell
-.\tests\run.ps1 -Windhawk "C:\Program Files\Windhawk"
-```
 
 [Report a bug](https://github.com/NotTheUnnamed/Cursor-Flow/issues) · Inspired by [Pointer Afterimage Motion Blur](https://windhawk.net/mods/pointer-afterimage-motion-blur) by sidlikesgrapess.
 
